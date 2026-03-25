@@ -7,18 +7,17 @@ from openai import OpenAI
 import requests
 from bs4 import BeautifulSoup
 import time
+import json
 
-# --- ⚙️ 核心配置 ---
-# ⚠️ 运行前请务必确认这里填写真实数据！
 CONFIG = {
-    "api_key": "d2ccd9af9a6b4eac96f8c20e69e3bf0b.8KUNQR6jgO5Ac0GP",
-    "email_user": "3083334706@qq.com", 
-    "email_auth": "wltvohrbrjmzdgfb", # 注意：不是QQ密码，是邮箱设置里生成的授权码
+    "api_key": "你的智谱API_KEY",
+    "email_user": "你的QQ邮箱@qq.com", 
+    "email_auth": "你的授权码",
     "imap_server": "imap.qq.com",
     "smtp_server": "smtp.qq.com"
 }
 
-# --- 👁️ 眼睛：爬取精细数据 ---
+# --- 👁️ 眼睛：爬取精细数据 (保持不变) ---
 def fetch_github_data():
     print("  [眼睛] 正在请求 GitHub 网页...")
     try:
@@ -39,27 +38,70 @@ def fetch_github_data():
         print(f"  ❌ [眼睛报错]: 抓取失败 - {e}")
         return f"采集失败: {e}"
 
-# --- 🧠 大脑：动态接收上下文 ---
-def analyze(question, context_data=""):
-    print("  [大脑] 正在调用大模型思考...")
-    try:
-        system_prompt = "你是用户的专属AI邮件助理。"
-        if context_data:
-            system_prompt += f" 请务必基于以下最新抓取的数据来回答用户的问题：\n{context_data}"
+# --- 🧠 大脑：自主决策引擎 (🔥 核心升级区) ---
+def analyze(question):
+    print("  [大脑] 正在思考并决定是否需要使用工具...")
+    client = OpenAI(api_key=CONFIG["api_key"], base_url="https://open.bigmodel.cn/api/paas/v4/")
+    
+    # 1. 定义工具包说明书
+    tools = [
+        {
+            "type": "function",
+            "function": {
+                "name": "fetch_github_data",
+                "description": "当用户提问关于 GitHub 榜单、最新开源项目、热门代码等信息时，调用此工具获取最新的 GitHub 趋势数据。该工具不需要任何参数。"
+            }
+        }
+    ]
+    
+    # 初始化对话历史
+    messages = [
+        {"role": "system", "content": "你是用户的专属AI邮件助理。请根据情况决定是否调用工具。"},
+        {"role": "user", "content": question}
+    ]
 
-        client = OpenAI(api_key=CONFIG["api_key"], base_url="https://open.bigmodel.cn/api/paas/v4/")
-        response = client.chat.completions.create(
+    # 2. 第一次询问：让大模型决定怎么做
+    response = client.chat.completions.create(
+        model="glm-4-flash",
+        messages=messages,
+        tools=tools # 递上工具箱
+    )
+    
+    response_message = response.choices[0].message
+
+    # 3. 检查大模型是否下达了“调用工具”的指令
+    if response_message.tool_calls:
+        print("  [大脑] 💡 触发工具调用指令！准备启动爬虫...")
+        
+        # 将大模型的“调用指令”存入历史记录
+        messages.append(response_message)
+        
+        # 遍历所有被调用的工具（虽然目前只有一个）
+        for tool_call in response_message.tool_calls:
+            if tool_call.function.name == "fetch_github_data":
+                # 执行本地代码
+                function_result = fetch_github_data()
+                
+                # 4. 把执行结果打包，作为“工具的回报”存入历史记录
+                messages.append({
+                    "role": "tool",
+                    "tool_call_id": tool_call.id,
+                    "name": tool_call.function.name,
+                    "content": function_result,
+                })
+                
+        # 5. 第二次询问：带着数据让大模型做最终总结
+        print("  [大脑] 拿到数据，正在生成最终图文报告...")
+        second_response = client.chat.completions.create(
             model="glm-4-flash",
-            messages=[
-                {"role": "system", "content": system_prompt},
-                {"role": "user", "content": question}
-            ]
+            messages=messages
         )
-        print("  [大脑] 思考完毕，已生成回答。")
-        return response.choices[0].message.content
-    except Exception as e:
-        print(f"  ❌ [大脑报错]: API调用失败 - {e}")
-        return f"大脑宕机了，原因是: {e}"
+        return second_response.choices[0].message.content
+        
+    else:
+        # 大模型认为不需要工具，直接生成了文本回答
+        print("  [大脑] 🧠 判定为普通问题，直接作答。")
+        return response_message.content
 
 # --- 👄 嘴巴：发送回信 ---
 def send_report(report):
@@ -120,34 +162,21 @@ def check_command():
         print(f"  ❌ [耳朵报错]: 邮箱检查失败 - {e}")
         return None
 
-# --- 💓 心脏：引入 if/else 决策流 ---
+
+# --- 💓 心脏：极简工作流 (🔥 升级区) ---
 def main():
-    print("🚀 Agent 诊断版 已启动...")
-    print(f"👉 监听账号: {CONFIG['email_user']}")
-    
+    print("🚀 Agent (Function Calling 版) 已启动...")
     while True:
-        print("\n--- 🔄 开始新一轮心跳检测 ---")
         user_question = check_command() 
-        
         if user_question:
-            print(f"👉 提取到的真实指令: '{user_question}'")
+            print(f"👉 收到指令: '{user_question}'")
             
-            # === 决策分叉点 ===
-            if "github" in user_question.lower() or "开源" in user_question:
-                print("🕷️ 分支判断：触发了【爬虫与总结任务】")
-                fresh_data = fetch_github_data()
-                answer = analyze(user_question, context_data=fresh_data)
-            else:
-                print("🧠 分支判断：触发了【纯对话任务】")
-                answer = analyze(user_question)
-            # =================
+            # 这里再也不需要 if "github" in text 了！
+            # 直接把问题扔给大脑，大脑会自己处理一切。
+            answer = analyze(user_question) 
             
-            print("📩 准备进入回信流程...")
             send_report(answer)
-            print("✅ 完整工作流执行完毕。")
-        else:
-            print("😴 本轮未触发任务，休息 60 秒...")
-            
+            print("✅ 回信完毕。")
         time.sleep(60)
 
 if __name__ == "__main__":
